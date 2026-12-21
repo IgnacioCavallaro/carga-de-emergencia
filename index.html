@@ -62,6 +62,7 @@ input[type=range]{width:100%;accent-color:var(--acc);height:32px;margin:6px 0 0}
 @keyframes p{50%{box-shadow:0 0 0 22px color-mix(in srgb,var(--acc) 7%,transparent)}}
 .map{border-radius:16px;overflow:hidden;border:1px solid var(--line);background:var(--water);height:200px;position:relative;z-index:0}
 .map.tall{height:320px}
+.gps{margin-top:10px;width:100%;min-height:44px;border:1px solid var(--line);border-radius:12px;font-weight:600;font-size:15px;color:var(--acc2);background:var(--card)}
 .leaflet-container{background:var(--water);font:inherit}
 .leaflet-tile-pane{filter:saturate(.6) sepia(.08)}
 .land{fill:var(--land);stroke:var(--line);stroke-width:1}
@@ -122,6 +123,8 @@ button.star:hover{transform:scale(1.08)}
 .tags{display:flex;flex-wrap:wrap;gap:8px}
 .chip2{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:9px 14px;font-size:15px;min-height:42px}
 .chip2[aria-pressed=true]{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 10%,var(--card));color:var(--acc2)}
+.ta{width:100%;margin-top:10px;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:10px 12px;font-size:16px;resize:vertical;outline:0}
+.ta:focus{border-color:var(--acc)}
 .cta:disabled{opacity:.35;cursor:default}
 </style>
 
@@ -173,9 +176,11 @@ const BUMPS=[
 const DRV={
  carga:{n:'Martín Silva',r:'Lleva la estación de carga · Móvil 12',veh:'Furgón con cargador portátil 22 kW',tel:'+598 99 123 456',ini:'MS'}
 };
+const LIVE=true;
 const LOC={n:'Ruta Interbalnearia, cerca de Atlántida',ll:[-34.7581,-55.7177]};
-const ROUTE=[[-34.8076,-55.9322],[-34.7952,-55.8827],[-34.7787,-55.8208],[-34.7622,-55.7425],[-34.7581,-55.7177]];
+let ROUTE=[[-34.8076,-55.9322],[-34.7952,-55.8827],[-34.7787,-55.8208],[-34.7622,-55.7425],[-34.7581,-55.7177]];
 const EV={n:'Estación de carga Atlántida',ll:[-34.7705,-55.7590],km:4};
+let locBusy=false;
 const PLACES=[['Montevideo',-34.9054,-56.1868,1],['Canelones',-34.538,-56.284,0],['Pando',-34.717,-55.958,0],['Atlántida',-34.772,-55.758,1],['Piriápolis',-34.865,-55.274,0],['Minas',-34.37,-55.23,0],['Maldonado',-34.91,-54.96,0],['Punta del Este',-34.97,-54.95,1]];
 const SALIDA=1900,KWH=48,POT=22,VEL=70;
 const $=id=>document.getElementById(id);
@@ -183,11 +188,35 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const fmt=n=>'$ '+Math.round(n).toLocaleString('es-UY');
 const hhmm=d=>new Date(d).toLocaleTimeString('es-UY',{hour:'2-digit',minute:'2-digit'});
 const hav=(a,b)=>{const R=6371,r=x=>x*Math.PI/180,dl=r(b[0]-a[0]),dg=r(b[1]-a[1]),h=Math.sin(dl/2)**2+Math.cos(r(a[0]))*Math.cos(r(b[0]))*Math.sin(dg/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
-const RKM=ROUTE.slice(1).reduce((s,p,i)=>s+hav(ROUTE[i],p),0);
-const ETA=Math.round(RKM/VEL*60);
+let RKM=0,ETA=0;
+const setRoute=(r,min)=>{ROUTE=r;RKM=r.slice(1).reduce((s,p,i)=>s+hav(r[i],p),0);ETA=Math.max(3,Math.round(min??RKM/VEL*60))};
+setRoute(ROUTE);
+async function planRoute(){
+  if(!LIVE)return;
+  const l=LOC.ll,s0=[l[0]+0.03,l[1]-0.06];
+  setRoute([s0,l]);
+  try{const r=await fetch(`https://router.project-osrm.org/route/v1/driving/${s0[1]},${s0[0]};${l[1]},${l[0]}?overview=full&geometries=geojson`).then(x=>x.json());
+    const g=r.routes?.[0];if(g){const c=g.geometry.coordinates.map(([x,y])=>[y,x]);c.push(l);setRoute(c,g.duration/60*0.8)}}catch(e){}
+}
+async function setLoc(ll){
+  LOC.ll=[+ll[0].toFixed(5),+ll[1].toFixed(5)];LOC.n='Buscando dirección…';
+  EV.ll=[LOC.ll[0]+0.012,LOC.ll[1]+0.018];EV.km=Math.round(hav(LOC.ll,EV.ll)*1.3*10)/10;EV.n='Estación de carga más cercana';
+  if(st.s==='home'){const n=$('locn');if(n)n.textContent=LOC.n}
+  planRoute();
+  try{const j=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&lat=${LOC.ll[0]}&lon=${LOC.ll[1]}`,{headers:{'Accept-Language':'es'}}).then(x=>x.json());
+    const a=j.address||{};LOC.n=[a.road||a.pedestrian||a.neighbourhood,a.house_number].filter(Boolean).join(' ')+(a.city||a.town||a.village||a.suburb?', '+(a.city||a.town||a.village||a.suburb):'')||j.display_name||'Ubicación marcada'}
+  catch(e){LOC.n=`Ubicación marcada (${LOC.ll[0]}, ${LOC.ll[1]})`}
+  if(st.s==='home'){const n=$('locn');if(n)n.textContent=LOC.n}
+}
+function useGPS(){
+  const b=$('gps');if(!navigator.geolocation){b&&(b.textContent='Tu navegador no permite ubicación');return}
+  b&&(b.textContent='Buscando tu ubicación…');
+  navigator.geolocation.getCurrentPosition(p=>{const ll=[p.coords.latitude,p.coords.longitude];if(map){map.setView(ll,15);carMk&&carMk.setLatLng(ll)}setLoc(ll);b&&(b.textContent='Usar mi ubicación')},
+    ()=>{b&&(b.textContent='No pudimos obtener tu ubicación. Mové el pin en el mapa.')},{enableHighAccuracy:true,timeout:10000});
+}
 
 let st={fb:{stars:0,tags:[],txt:'',sent:false},s:'home',car:'m3',bat:4,pct:20,ex:[],t:0,chat:{carga:[]},unread:{carga:0},open:null};
-let timer=null,map=null,van=null;
+let timer=null,map=null,van=null,carMk=null;
 const car=()=>CARS.find(c=>c.id===st.car)||CARS[0];
 const calc=p=>{const C=car(),k=C.kwh*p/100,extra=BUMPS.filter(b=>st.ex.includes(b.id)).reduce((a,b)=>a+b.p,0);return{k,min:Math.round(k/POT*60),extra,cost:SALIDA+k*KWH+extra,km:Math.round(k/C.c*100)}};
 
@@ -202,6 +231,7 @@ const I={
  star:'<svg width="34" height="34" viewBox="0 0 24 24"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z" fill="currentColor" stroke-linejoin="round"/></svg>',
  ev:'<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>'
 };
+const FB_IMP=['Tiempo de llegada','Comunicación','Atención del chofer','Velocidad de carga','Precio','La app','Nada, todo perfecto'];
 const FB_GOOD=['Llegó rápido','Muy amable','Carga sin problemas','Buena comunicación','Precio justo','App fácil de usar'];
 const FB_BAD=['Tardó en llegar','Poca comunicación','Problema con la carga','Precio alto','App confusa','Trato del chofer'];
 const FB_LBL=['','Muy malo','Malo','Regular','Bueno','Excelente'];
@@ -222,7 +252,7 @@ const drvCard=k=>{const D=DRV[k],live=true;return`<div class="card drv">
 const V={
 home:()=>`${carCard(true)}
   <button class="sos" id="go" aria-label="Pedir carga de emergencia">${I.bolt.replace(/16/g,'40')}<span>Carga de<br>emergencia</span></button>
-  <div class="card" style="padding:0;overflow:hidden"><div class="map" id="map" style="border:0;border-radius:0"></div><div style="padding:12px 16px"><div class="mut">Tu ubicación</div><b>${LOC.n}</b></div></div>`,
+  <div class="card" style="padding:0;overflow:hidden"><div class="map" id="map" style="border:0;border-radius:0"></div><div style="padding:12px 16px"><div class="mut">Tu ubicación</div><b id="locn">${esc(LOC.n)}</b>${LIVE?`<div class="mut" style="margin-top:4px">Tocá el mapa o arrastrá el pin para ajustarla</div><button class="gps" id="gps">Usar mi ubicación</button>`:''}</div></div>`,
 pick:()=>{const mx=100-st.bat;st.pct=Math.min(Math.max(st.pct,5),mx);return`${carCard(false)}
   <div class="card">
     <div class="center"><div class="mut">Cargar</div><div class="serif" id="pv" style="font-size:56px">+${st.pct}%</div><div class="mut" id="pto">de ${st.bat}% a ${st.bat+st.pct}%</div></div>
@@ -239,7 +269,7 @@ pick:()=>{const mx=100-st.bat;st.pct=Math.min(Math.max(st.pct,5),mx);return`${ca
 way:()=>`<div class="map tall" id="map"></div>
   <div class="card row"><div><div class="mut">Llega en</div><div class="serif" id="eta" style="font-size:38px"></div></div><div style="text-align:right"><div class="mut">Distancia</div><b id="dist"></b></div></div>
   ${drvCard('carga')}
-  <div class="card row mut"><span>${esc(car().n)} · ${st.pct}%</span><b style="color:var(--ink)">${fmt(calc(st.pct).cost)}</b></div>
+  <div class="card row mut"><span>${esc(car().n)} · +${st.pct}%</span><b style="color:var(--ink)">${fmt(calc(st.pct).cost)}</b></div>
   <button class="ghost" id="back">Cancelar pedido</button>`,
 chg:()=>`<div class="card center">
     <div class="serif" id="pc" style="font-size:60px"></div>
@@ -249,20 +279,28 @@ chg:()=>`<div class="card center">
   </div>
   ${drvCard('carga')}
   <div class="card mut">No muevas el vehículo hasta que el técnico desconecte el cable.</div>`,
-rate:()=>{const D=DRV.carga,f=st.fb,good=f.stars>=4,tags=f.stars?(good?FB_GOOD:FB_BAD):[];return`<div class="card center" style="padding:24px 16px">
+rate:()=>{const D=DRV.carga,f=st.fb;return`<div class="card center" style="padding:24px 16px">
     <div class="av" style="width:64px;height:64px;font-size:20px;margin:0 auto">${D.ini}</div>
-    <h2 style="font-size:24px;margin-top:12px">Calificá a ${esc(D.n.split(' ')[0])}</h2>
-    <div class="mut">${esc(D.r)}</div>
+    <h2 style="font-size:24px;margin-top:12px">Calificá el servicio</h2>
+    <div class="mut">${esc(D.n)} · ${esc(D.r)}</div>
     <div class="stars" role="radiogroup" aria-label="Calificación">${[1,2,3,4,5].map(n=>`<button class="star ${n<=f.stars?'on':''}" data-s="${n}" role="radio" aria-checked="${n===f.stars}" aria-label="${n} de 5">${I.star}</button>`).join('')}</div>
-    <div class="serif" style="font-size:18px;min-height:24px">${FB_LBL[f.stars]||''}</div>
+    <div class="serif" id="slbl" style="font-size:18px;min-height:24px">${FB_LBL[f.stars]||'Tocá las estrellas'}</div>
   </div>
-  ${f.stars?`<div><b>${good?'¿Qué fue lo mejor?':'¿Qué falló?'}</b><div class="mut">Elegí todo lo que aplique</div></div>
-  <div class="tags">${tags.map(t=>`<button class="chip2" data-t="${esc(t)}" aria-pressed="${f.tags.includes(t)}">${esc(t)}</button>`).join('')}</div>`:''}
-  <div class="comp" style="margin:0"><textarea id="fbt" rows="3" placeholder="Contanos cómo fue (opcional)" aria-label="Comentario">${esc(f.txt)}</textarea></div>
+  <div class="card">
+    <label for="fbt"><b>Contanos cómo fue</b></label>
+    <div class="mut">Describí tu experiencia con el servicio</div>
+    <textarea class="ta" id="fbt" rows="3" placeholder="Ej.: llegó rápido y me explicó todo">${esc(f.txt)}</textarea>
+  </div>
+  <div class="card">
+    <b>¿Qué podemos mejorar?</b>
+    <div class="mut">Elegí lo que quieras y, si querés, contanos más</div>
+    <div class="tags" style="margin-top:10px">${FB_IMP.map(t=>`<button class="chip2" data-t="${esc(t)}" aria-pressed="${f.tags.includes(t)}">${esc(t)}</button>`).join('')}</div>
+    <textarea class="ta" id="fbm" rows="2" placeholder="Tu sugerencia para mejorar">${esc(f.imp||'')}</textarea>
+  </div>
   <button class="cta" id="fbok" ${f.stars?'':'disabled'}>Enviar calificación</button>
   <button class="ghost" id="fbskip">Omitir</button>`},
 done:()=>{const e=calc(st.pct);return`<div class="ok"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M5 12.5 10 17 19 7"/></svg></div>
-  ${st.fb.sent?`<div class="card center"><div class="stars sm">${[1,2,3,4,5].map(n=>`<span class="star ${n<=st.fb.stars?'on':''}">${I.star}</span>`).join('')}</div><b>¡Gracias por tu calificación!</b><div class="mut">Nos ayuda a mejorar el servicio.</div></div>`:''}
+  ${st.fb.sent?`<div class="card center"><div class="stars sm">${[1,2,3,4,5].map(n=>`<span class="star ${n<=st.fb.stars?'on':''}">${I.star}</span>`).join('')}</div><b>¡Gracias por tu calificación!</b><div class="mut">${st.fb.tags.length&&!st.fb.tags.includes('Nada, todo perfecto')?'Vamos a trabajar en: '+esc(st.fb.tags.join(', '))+'.':'Nos ayuda a mejorar el servicio.'}</div></div>`:''}
   <div class="card lines">
     <div class="row"><span class="mut">Batería</span><b>${st.bat+st.pct}%</b></div>
     <div class="row"><span class="mut">Autonomía agregada</span><b>~${e.km} km</b></div>
@@ -275,11 +313,12 @@ done:()=>{const e=calc(st.pct);return`<div class="ok"><svg width="34" height="34
 
 function drawMap(el,mode){
   if(!window.L){el.innerHTML='<div class="mut" style="padding:16px">No se pudo cargar el mapa.</div>';return}
-  map=L.map(el,{zoomControl:mode==='way',attributionControl:true,scrollWheelZoom:false});
+  map=L.map(el,{zoomControl:true,attributionControl:true,scrollWheelZoom:false,tap:true});
   map.attributionControl.setPrefix(false);
   const dark=matchMedia('(prefers-color-scheme: dark)').matches;
   L.tileLayer(`https://{s}.basemaps.cartocdn.com/${dark?'dark_all':'light_all'}/{z}/{x}/{y}{r}.png`,{subdomains:'abcd',maxZoom:19,attribution:'© OpenStreetMap · © CARTO'}).addTo(map);
-  L.marker(LOC.ll,{icon:L.divIcon({className:'mk',html:'<div class="mk-car"></div>',iconSize:[18,18]})}).addTo(map);
+  carMk=L.marker(LOC.ll,{draggable:LIVE&&mode==='home',icon:L.divIcon({className:'mk',html:'<div class="mk-car"></div>',iconSize:[18,18]})}).addTo(map);
+  if(LIVE&&mode==='home'){carMk.on('dragend',()=>{const p=carMk.getLatLng();setLoc([p.lat,p.lng])});map.on('click',e=>{carMk.setLatLng(e.latlng);setLoc([e.latlng.lat,e.latlng.lng])})}
   if(mode==='way'){
     L.polyline(ROUTE,{className:'route',weight:4}).addTo(map);
     van=L.marker(ROUTE[0],{icon:L.divIcon({className:'mk',html:`<div class="mk mk-van">${I.bolt}</div>`,iconSize:[34,34]})}).addTo(map);
@@ -292,7 +331,7 @@ function drawMap(el,mode){
 const along=f=>{let d=RKM*f;for(let i=1;i<ROUTE.length;i++){const s=hav(ROUTE[i-1],ROUTE[i]);if(d<=s){const k=s?d/s:0;return[ROUTE[i-1][0]+(ROUTE[i][0]-ROUTE[i-1][0])*k,ROUTE[i-1][1]+(ROUTE[i][1]-ROUTE[i-1][1])*k]}d-=s}return ROUTE[ROUTE.length-1]};
 
 function go(s){st.s=s;st.t=0;if(s==='way')sys('carga',`Pedido confirmado. ${DRV.carga.n} va en camino.`);render();window.scrollTo(0,0)}
-function reset(){st.fb={stars:0,tags:[],txt:'',sent:false};st.ex=[];st.chat={carga:[]};st.unread={carga:0};go('home')}
+function reset(){st.fb={stars:0,tags:[],txt:'',imp:'',sent:false};st.ex=[];st.chat={carga:[]};st.unread={carga:0};go('home')}
 function render(){
   clearInterval(timer);if(map){map.remove();map=null}
   $('title').textContent=titles[st.s];
@@ -305,13 +344,15 @@ function render(){
   if(st.s==='home'){
     $('go').onclick=()=>go('pick');
     $('chgcar').onclick=openCars;
+    if($('gps'))$('gps').onclick=useGPS;
     $('bat').oninput=e=>{st.bat=+e.target.value;$('bv').textContent=st.bat+'%'};
   }
   if(st.s==='rate'){
-    document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{const n=+b.dataset.s,wasGood=st.fb.stars>=4;if(st.fb.stars&&wasGood!==(n>=4))st.fb.tags=[];st.fb.stars=n;keep(render)});
+    document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{const n=+b.dataset.s;st.fb.stars=n;document.querySelectorAll('[data-s]').forEach(x=>{x.classList.toggle('on',+x.dataset.s<=n);x.setAttribute('aria-checked',+x.dataset.s===n)});$('slbl').textContent=FB_LBL[n];$('fbok').disabled=false});
     document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{const t=b.dataset.t;st.fb.tags=st.fb.tags.includes(t)?st.fb.tags.filter(x=>x!==t):[...st.fb.tags,t];b.setAttribute('aria-pressed',st.fb.tags.includes(t))});
     $('fbt').oninput=e=>{st.fb.txt=e.target.value};
-    $('fbok').onclick=()=>{st.fb.sent=true;try{const k='cde-feedback',a=JSON.parse(localStorage.getItem(k)||'[]');a.push({at:new Date().toISOString(),car:car().n,stars:st.fb.stars,tags:st.fb.tags,txt:st.fb.txt});localStorage.setItem(k,JSON.stringify(a))}catch(e){}go('done')};
+    $('fbm').oninput=e=>{st.fb.imp=e.target.value};
+    $('fbok').onclick=()=>{st.fb.sent=true;try{const k='cde-feedback',a=JSON.parse(localStorage.getItem(k)||'[]');a.push({at:new Date().toISOString(),car:car().n,stars:st.fb.stars,mejorar:st.fb.tags,mejoraTexto:st.fb.imp||'',descripcion:st.fb.txt});localStorage.setItem(k,JSON.stringify(a))}catch(e){}go('done')};
     $('fbskip').onclick=()=>go('done');
   }
   if(st.s==='pick'){
@@ -381,7 +422,7 @@ function reply(k,txt){
   const q=txt.toLowerCase(),f=st.s==='way'?Math.min(st.t/16,1):1,eta=Math.max(1,Math.ceil(ETA*(1-f)));
   {
     if(st.s==='done')return'¡De nada! Cualquier cosa, escribinos. Buen viaje.';
-    if(/falt|tard|demor|lleg|dónde|donde/.test(q))return st.s==='way'?`Estoy a unos ${eta} minutos, ya sobre la Interbalnearia.`:'Ya estoy con vos, cargando.';
+    if(/falt|tard|demor|lleg|dónde|donde/.test(q))return st.s==='way'?`Estoy a unos ${eta} minutos, ya voy para tu ubicación.`:'Ya estoy con vos, cargando.';
     if(/banquina|balizas|seguro|peligro/.test(q))return'Perfecto. Quedate dentro del auto con el cinturón puesto y las balizas prendidas, por favor.';
     if(/m[aá]s|extra|agregar|sumar/.test(q)&&st.s!=='done')return'Sí, decime cuánto más y lo ajusto ahí mismo. Se cobra por los kWh que cargues.';
     if(/alcanz|grúa|grua|remolc/.test(q))return st.ex.includes('rem')?`Tenés el remolque garantizado: si no alcanza, coordino la grúa al ${EV.n}, a ${EV.km} km, sin costo extra.`:`Te cargo el ${st.pct}% que pediste. Si después necesitás más, el cargador más cercano es ${EV.n}, a ${EV.km} km.`;
@@ -411,6 +452,7 @@ function send(k,t){
   setTimeout(()=>{st.chat[k].push({f:'d',t:reply(k,t),at:Date.now()});if(st.open==='chat:'+k)drawMsgs(k);else st.unread[k]=1},1100+Math.random()*700);
 }
 
+if(LIVE)planRoute();
 const tick=()=>{$('clock').textContent=hhmm(Date.now())};tick();setInterval(tick,30000);
 
 const h=window.claude?.hot;
